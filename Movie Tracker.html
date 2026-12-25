@@ -1,0 +1,259 @@
+<!-- MovieListCatalog.html -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Movie List Catalog — Posters, Synopsis & Cast</title>
+<style>
+:root{--bg:#0f1724;--card:#0b1220;--muted:#94a3b8;--accent:#06b6d4}
+html,body{height:100%;margin:0;font-family:Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial}
+body{background:linear-gradient(180deg,#071126 0%, #081025 100%);color:#e6eef6}
+.wrap{max-width:1100px;margin:28px auto;padding:20px}
+header{display:flex;gap:12px;align-items:center;justify-content:space-between}
+h1{margin:0;font-size:20px}
+.controls{display:flex;gap:8px;align-items:center}
+textarea{width:560px;height:140px;padding:12px;border-radius:8px;border:1px solid #1f2937;background:#061025;color:inherit;resize:vertical}
+input[type=file]{display:inline-block}
+button{background:var(--accent);border:none;padding:8px 12px;border-radius:8px;color:#042;cursor:pointer}
+button.secondary{background:transparent;border:1px solid #1f2937;color:var(--muted)}
+.info{margin-top:12px;color:var(--muted);font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;margin-top:18px}
+.card{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(0,0,0,0.08));padding:12px;border-radius:10px;display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+.poster{width:92px;height:138px;background:#0b1220;border-radius:6px;flex:0 0 92px;object-fit:cover}
+.meta{flex:1}
+.title{font-weight:600;margin:0 0 6px 0}
+.subtitle{color:var(--muted);font-size:13px;margin-bottom:6px}
+.overview{font-size:13px;color:#cfe6f5;line-height:1.35;max-height:none;overflow:visible;margin-bottom:8px}
+.cast{margin-top:8px;font-size:13px;color:var(--muted)}
+.small{font-size:12px;color:var(--muted)}
+.loader{display:inline-block;width:18px;height:18px;border:3px solid rgba(255,255,255,0.08);border-top-color:var(--accent);border-radius:50%;animation:rot 1s linear infinite}
+@keyframes rot{to{transform:rotate(1turn)}}
+footer{margin-top:18px;color:var(--muted);font-size:13px}
+.error{color:#ffb4b4}
+.actor {position: relative; cursor: pointer; display: inline-block;}
+.actor-img {display: none; position: absolute; top: -130px; left: 0; width: 90px; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.6); z-index: 10;}
+.actor:hover .actor-img {display: block;}
+@media (max-width:800px){textarea{width:100%}header{flex-direction:column;align-items:flex-start} .controls{flex-direction:column;align-items:flex-start}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<div>
+<h1>Movie List Catalog — Posters, Synopsis & Cast</h1>
+<div class="info">Paste a list of movie titles (one per line) or upload a .txt file. Click <strong>Fetch</strong>.</div>
+</div>
+<div class="controls">
+<input id="fileInput" type="file" accept=".txt" />
+<button id="clearBtn" class="secondary">Clear</button>
+</div>
+</header>
+
+<main style="margin-top:12px;display:flex;gap:12px;flex-wrap:wrap">
+<textarea id="titles" placeholder="Paste movie titles here, one per line...\nExample:\nThe Matrix\nParasite\nInception"></textarea>
+<div style="min-width:220px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;gap:8px">
+<button id="fetchBtn">Fetch</button>
+<button id="demoBtn" class="secondary">Load Demo</button>
+</div>
+<div class="small">Concurrency: <input id="concurrency" type="number" min="1" max="12" value="5" style="width:60px;"/></div>
+<div style="display:flex;gap:8px;align-items:center">
+<label class="small">API Key (TMDb)</label>
+</div>
+<input id="apiKey" value="d1046b9585bec2a0b0451f49a24a6c4a" />
+<div id="status" class="small">Ready</div>
+</div>
+</main>
+
+<section id="results" class="grid" aria-live="polite"></section>
+
+<footer>
+Tip: For public deployment, proxy requests on a server to keep your TMDb API key secret. This client app is intended for local use or private deployments.
+</footer>
+</div>
+
+<script>
+const API_IMAGE_BASE = 'https://image.tmdb.org/t/p/w342';
+const SEARCH_URL = 'https://api.themoviedb.org/3/search/movie';
+const MOVIE_DETAILS = 'https://api.themoviedb.org/3/movie/';
+
+const fileInput = document.getElementById('fileInput');
+const titlesArea = document.getElementById('titles');
+const fetchBtn = document.getElementById('fetchBtn');
+const demoBtn = document.getElementById('demoBtn');
+const results = document.getElementById('results');
+const status = document.getElementById('status');
+const apiKeyInput = document.getElementById('apiKey');
+const clearBtn = document.getElementById('clearBtn');
+const concurrencyInput = document.getElementById('concurrency');
+
+fileInput.addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const txt = await f.text();
+  titlesArea.value = txt;
+});
+
+clearBtn.addEventListener('click', () => { titlesArea.value = ''; results.innerHTML = ''; status.textContent = 'Cleared'; });
+
+demoBtn.addEventListener('click', () => {
+  titlesArea.value = `The Matrix\nParasite\nInception\nInterstellar\nThe Godfather\nSpirited Away\nYour Name`;
+});
+
+fetchBtn.addEventListener('click', () => {
+  const raw = titlesArea.value.trim();
+  if (!raw) { status.textContent = 'Paste some titles first'; return; }
+  const apiKey = apiKeyInput.value.trim();
+  if (!apiKey || apiKey === 'REPLACE_WITH_YOUR_TMDB_API_KEY') { status.textContent = 'Enter your TMDb API key'; return; }
+  const lines = raw.split('\n').map(l => l.trim()).filter(Boolean);
+  runFetchList(lines, apiKey);
+});
+
+async function runFetchList(lines, apiKey) {
+  results.innerHTML = '';
+  status.textContent = `Searching ${lines.length} titles...`;
+  const concurrency = Math.max(1, Math.min(12, parseInt(concurrencyInput.value)||5));
+  
+  let i = 0;
+  const active = [];
+  const errors = [];
+  const notFoundCards = []; // collect not found cards
+
+  function next() {
+    if (i >= lines.length) return Promise.resolve();
+    const title = lines[i++];
+    const p = fetchMovieCard(title, apiKey)
+      .catch(err => {
+        errors.push({title,err});
+        return renderErrorCard(title, err);
+      })
+      .then(card => {
+        // If card is a "not found" card, push to notFoundCards, else append now
+        if (card && card.dataset && card.dataset.notFound === "true") {
+          notFoundCards.push(card);
+        } else if (card) {
+          results.appendChild(card);
+        }
+      });
+
+    active.push(p);
+    const clean = () => { const idx = active.indexOf(p); if (idx>=0) active.splice(idx,1); };
+    p.then(clean, clean);
+
+    let chain = Promise.resolve();
+    if (active.length >= concurrency) {
+      chain = Promise.race(active);
+    }
+    return chain.then(() => next());
+  }
+
+  const workers = [];
+  for (let w=0; w<concurrency; w++) workers.push(next());
+  await Promise.all(workers);
+
+  // Append not found cards at the end
+  notFoundCards.forEach(card => results.appendChild(card));
+
+  status.textContent = `Done — ${lines.length} processed. ${errors.length?errors.length+' errors':''}`;
+}
+
+
+async function fetchMovieCard(title, apiKey) {
+  updateStatus(`Searching: ${title}`);
+  const match = title.match(/^(.*?)(?:\s*\((\d{4})\))?$/);
+  const cleanTitle = match[1].trim();
+  const year = match[2];
+  let sUrl = `${SEARCH_URL}?api_key=${encodeURIComponent(apiKey)}&query=${encodeURIComponent(cleanTitle)}&include_adult=false`;
+  if (year) { sUrl += `&primary_release_year=${year}`; }
+  const sRes = await fetchWithTimeout(sUrl, { timeout: 10000 });
+  if (!sRes.ok) throw new Error(`Search failed (${sRes.status})`);
+  const sJson = await sRes.json();
+  if (!sJson.results || sJson.results.length === 0) {
+    return renderNotFoundCard(title);
+  }
+  const movie = sJson.results[0];
+  const movieId = movie.id;
+  const detailsUrl = `${MOVIE_DETAILS}${movieId}?api_key=${encodeURIComponent(apiKey)}&append_to_response=credits`;
+  const dRes = await fetchWithTimeout(detailsUrl, { timeout: 10000 });
+  if (!dRes.ok) throw new Error(`Details failed (${dRes.status})`);
+  const dJson = await dRes.json();
+  return renderMovieCard(dJson);
+}
+
+function renderNotFoundCard(title) {
+  const card = document.createElement('div'); 
+  card.className = 'card';
+  card.dataset.notFound = "true"; // mark as not found
+  card.innerHTML = `
+    <div style="width:92px;height:138px;background:#071226;border-radius:6px;"></div>
+    <div class="meta">
+      <h3 class="title">${escapeHtml(title)}</h3>
+      <div class="subtitle">Not found</div>
+      <div class="overview">No matching movie found in TMDb for this title.</div>
+    </div>`;
+  return card;
+}
+
+
+function renderErrorCard(title, err) {
+  const card = document.createElement('div'); card.className='card';
+  card.innerHTML = `<div style="width:92px;height:138px;background:#2b1010;border-radius:6px;"></div><div class="meta"><h3 class="title">${escapeHtml(title)}</h3><div class="subtitle error">Error</div><div class="overview">${escapeHtml(err && err.message ? err.message : String(err))}</div></div>`;
+  results.appendChild(card);
+}
+
+function renderMovieCard(m) {
+  const posterPath = m.poster_path ? (API_IMAGE_BASE + m.poster_path) : null;
+  const year = m.release_date ? `(${m.release_date.split('-')[0]})` : '';
+  const overview = m.overview || 'No synopsis available.';
+
+  const cast = (m.credits && m.credits.cast) ? m.credits.cast.slice(0,6).map(c=>{
+    const profile = c.profile_path ? `https://image.tmdb.org/t/p/w92${c.profile_path}` : '';
+    const tmdbLink = `https://www.themoviedb.org/person/${c.id}`;
+    // Yellow actor name with TMDb link, show small photo on hover
+    return `<span class="actor">
+              <a href="${tmdbLink}" target="_blank" style="color:yellow;text-decoration:none;" title="${c.name}">
+                ${escapeHtml(c.name)}
+              </a> as ${escapeHtml(c.character||'')}
+              ${profile ? `<img class="actor-img" src="${profile}" />` : ''}
+            </span>`;
+  }).join(', ') : 'No cast info';
+
+  const card = document.createElement('div'); 
+  card.className='card';
+  const img = posterPath ? `<img class="poster" alt="poster" src="${posterPath}" loading="lazy"/>` : `<div class="poster"></div>`;
+
+  card.innerHTML = `
+    ${img}
+    <div class="meta">
+      <h3 class="title">${escapeHtml(m.title)} <span class="small">${escapeHtml(year)}</span></h3>
+      <div class="subtitle">Rating: ${m.vote_average || 'N/A'} — ${m.genres && m.genres.length ? m.genres.map(g=>g.name).join(', ') : ''}</div>
+      <div class="overview">${escapeHtml(overview)}</div>
+      <div class="cast"><strong>Cast:</strong> ${cast}</div>
+    </div>`;
+
+  results.appendChild(card);
+}
+
+
+
+function escapeHtml(s){ if(!s && s!==0) return ''; return String(s).replace(/[&"'<>]/g, function(m){return {'&':'&amp;','"':'&quot;',"'":'&#39;','<':'&lt;','>':'&gt;'}[m];}); }
+
+function updateStatus(t){ status.textContent = t; }
+
+async function fetchWithTimeout(resource, options={}) {
+  const {timeout=8000}=options;
+  const controller = new AbortController();
+  const id = setTimeout(()=>controller.abort(), timeout);
+  try {
+    const res = await fetch(resource, {signal: controller.signal});
+    clearTimeout(id);
+    return res;
+  } catch (e) {
+    clearTimeout(id);
+    throw e;
+  }
+}
+</script>
+</body>
+</html>
